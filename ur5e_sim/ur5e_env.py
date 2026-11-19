@@ -82,7 +82,9 @@ def look_at_quat(eye, target, up=(0.0, 0.0, 1.0)) -> tuple[float, float, float, 
 def _camera(name: str, eye, focal: float, parent: str = "{ENV_REGEX_NS}", **kw) -> TiledCameraCfg:
     return TiledCameraCfg(
         prim_path=f"{parent}/{name}",
-        update_period=CONTROL_DT,
+        # 0 = render whenever the image is read (once per control step). Not CONTROL_DT: Isaac Lab's float32 sensor clock
+        # then comes out a hair under 0.1 s on alternate steps after ~1.5 s, and the camera renders at only 5 fps
+        update_period=0.0,
         height=IMG,
         width=IMG,
         data_types=["rgb"],
