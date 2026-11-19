@@ -59,6 +59,7 @@ ap.add_argument("--stills-size", default="1920x1080", help="WxH of the stills")
 ap.add_argument("--stills-open", default="0,1,2", help="crates (0 = -x .. 2 = +x) pulled out for the 'open' stills")
 ap.add_argument("--no-video", action="store_true",
                 help="no episode cameras or videos (saves GPU memory, e.g. when watching via --livestream 2)")
+ap.add_argument("--profile", type=Path, default=None, help="profile env.step with cProfile and write the stats here")
 ap.add_argument("--stills-cams", default="", help="comma-separated subset of the STILLS cameras (default: all; each costs GPU memory)")
 AppLauncher.add_app_launcher_args(ap)
 args = ap.parse_args()
@@ -301,6 +302,7 @@ STILLS = {
     "drawers": ((0.6, 0.15, 1.95), (-0.05, -0.62, 0.8), 16.0),
 }
 cfg = EnvCfg()
+cfg.sim.device = args.device  # --device (AppLauncher option): cuda:0 or cpu for the physics
 if args.no_video:
     cfg.scene.cam_a = cfg.scene.cam_b = cfg.scene.cam_wrist = None
 if args.stills:
@@ -345,6 +347,10 @@ print("object masses [kg]:", {KEYS[i]: round(float(o.root_physx_view.get_masses(
 frames, motions = [], []
 state = {"q": np.array(HOME, float), "grip": 0.0}
 timing = {"step_s": 0.0, "steps": 0}  # wall time inside env.step + reading the cameras (the rest is mostly planning)
+if args.profile:
+    import cProfile
+
+    prof = cProfile.Profile()
 
 
 class Fail(RuntimeError):
@@ -357,7 +363,11 @@ def q_meas():
 
 def step(q, grip):
     t = time.time()
+    if args.profile:
+        prof.enable()
     env.step(torch.tensor([[*q, grip]], dtype=torch.float32, device=dev))
+    if args.profile:
+        prof.disable()
     timing["steps"] += 1
     if not (args.stills or args.no_video):
         frames.append(np.concatenate([env.scene[c].data.output["rgb"][0].cpu().numpy()[..., :3].astype(np.uint8)
@@ -651,7 +661,8 @@ if args.stills:
 #   Even episodes take an object from a drawer, odd ones from the shelf. Objects of that source are tried in random
 #   order until one ends in the container. Each episode writes ep<NN>.mp4 and adds its record to episodes.json.
 # ======================================================================================================================
-print(f"start-up (Isaac + scene + cuRobo warm-up): {time.time() - T_START:.0f} s", flush=True)
+print(f"start-up (Isaac + scene + cuRobo warm-up): {time.time() - T_START:.0f} s; torch/cuRobo GPU memory reserved "
+      f"{torch.cuda.memory_reserved() / 2**30:.1f} GiB (the rest of the process's GPU memory is Isaac's)", flush=True)
 records = []
 for ep in range(args.episodes):
     t_ep = time.time()
@@ -703,6 +714,8 @@ for r in records:
     a = r["attempts"][-1]
     print(f"   episode {r['episode']} ({r['source']}): {'OK ' if r['ok'] else 'FAIL'} {a['key']} {a.get('error', '')} after {len(r['attempts'])} object(s)")
 print(f"{sum(r['ok'] for r in records)}/{len(records)} episodes put an object in the container", flush=True)
+if args.profile:
+    prof.dump_stats(args.profile)
 env.close()
 sys.stdout.flush()
 import os  # noqa: E402
