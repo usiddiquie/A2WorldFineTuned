@@ -208,6 +208,9 @@ class Ur5eEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = PHYSICS_DT
         self.decimation = int(round(CONTROL_DT / PHYSICS_DT))  # 12
         self.sim.render_interval = self.decimation
+        # spatial-only antialiasing: the default (DLSS) blends earlier frames into each image, so after a teleport most
+        # of the old state is still visible in the step's frame (images then lag the joint data); tools/check_alignment.py
+        self.sim.render.antialiasing_mode = "FXAA"
         self.sim.log_dir = str(HERE / "logs")  # /tmp/isaaclab belongs to another user on this machine
         self.episode_length_s = 600.0  # scripted episodes must not be cut by the time-out
         self.viewer.eye = (1.6, -1.2, TABLE_Z + 0.9)

@@ -25,6 +25,8 @@ import sys
 import time
 from pathlib import Path
 
+T_START = time.time()
+
 sys.stdout.reconfigure(line_buffering=True)
 from isaaclab.app import AppLauncher
 
@@ -342,6 +344,7 @@ print("object masses [kg]:", {KEYS[i]: round(float(o.root_physx_view.get_masses(
 # ======================================================================================================================
 frames, motions = [], []
 state = {"q": np.array(HOME, float), "grip": 0.0}
+timing = {"step_s": 0.0, "steps": 0}  # wall time inside env.step + reading the cameras (the rest is mostly planning)
 
 
 class Fail(RuntimeError):
@@ -353,11 +356,13 @@ def q_meas():
 
 
 def step(q, grip):
+    t = time.time()
     env.step(torch.tensor([[*q, grip]], dtype=torch.float32, device=dev))
-    if args.stills or args.no_video:
-        return
-    frames.append(np.concatenate([env.scene[c].data.output["rgb"][0].cpu().numpy()[..., :3].astype(np.uint8)
-                                  for c in ("cam_a", "cam_b", "cam_wrist")], 1))
+    timing["steps"] += 1
+    if not (args.stills or args.no_video):
+        frames.append(np.concatenate([env.scene[c].data.output["rgb"][0].cpu().numpy()[..., :3].astype(np.uint8)
+                                      for c in ("cam_a", "cam_b", "cam_wrist")], 1))
+    timing["step_s"] += time.time() - t
 
 
 def run(plan: Plan, name, grip=None):
@@ -646,8 +651,11 @@ if args.stills:
 #   Even episodes take an object from a drawer, odd ones from the shelf. Objects of that source are tried in random
 #   order until one ends in the container. Each episode writes ep<NN>.mp4 and adds its record to episodes.json.
 # ======================================================================================================================
+print(f"start-up (Isaac + scene + cuRobo warm-up): {time.time() - T_START:.0f} s", flush=True)
 records = []
 for ep in range(args.episodes):
+    t_ep = time.time()
+    timing.update(step_s=0.0, steps=0)
     reset_episode()
     frames.clear()
     motions.clear()
@@ -680,6 +688,10 @@ for ep in range(args.episodes):
                 break  # this crate is open now; the episode ends rather than opening a second one
     rec["ok"] = any(a.get("ok") for a in rec["attempts"])
     rec["motions"] = list(motions)
+    wall = time.time() - t_ep
+    rec["timing"] = dict(wall_s=round(wall, 1), step_s=round(timing["step_s"], 1), steps=timing["steps"],
+                         ms_per_step=round(1000 * timing["step_s"] / max(timing["steps"], 1), 1), other_s=round(wall - timing["step_s"], 1))
+    print(f"   timing: {rec['timing']}", flush=True)
     records.append(rec)
     if frames:
         imageio.mimwrite(args.out / f"ep{ep:02d}{args.tag}.mp4", frames, fps=10, macro_block_size=1)
