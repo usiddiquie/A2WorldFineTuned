@@ -59,9 +59,14 @@ ap.add_argument("--stills-size", default="1920x1080", help="WxH of the stills")
 ap.add_argument("--stills-open", default="0,1,2", help="crates (0 = -x .. 2 = +x) pulled out for the 'open' stills")
 ap.add_argument("--no-video", action="store_true",
                 help="no episode cameras or videos (saves GPU memory, e.g. when watching via --livestream 2)")
+ap.add_argument("--stills-extra", default="",
+                help="more still cameras to try, 'name=ex,ey,ez,lx,ly,lz,focal;...' (eye, look-at in world, focal length [mm])")
 ap.add_argument("--profile", type=Path, default=None, help="profile env.step with cProfile and write the stats here")
 ap.add_argument("--stills-cams", default="", help="comma-separated subset of the STILLS cameras (default: all; each costs GPU memory)")
 AppLauncher.add_app_launcher_args(ap)
+# PhysX on the CPU by default: for this one-scene setup GPU PhysX spends ~4.5 ms per substep waiting for the GPU
+# (88 ms per control step with cameras, vs 27 ms on the CPU; 10/10 episodes placed). cuRobo and rendering stay on the GPU
+ap.set_defaults(device="cpu")
 args = ap.parse_args()
 args.enable_cameras = True
 app = AppLauncher(args).app
@@ -293,6 +298,8 @@ HOME = planner.home
 # ======================================================================================================================
 # --stills: extra high-resolution cameras, name -> (eye, look-at, focal length [mm]), world frame
 STILLS = {
+    "cam_a": (EYE_A, LOOK_A, 14.0),  # the two episode cameras, for comparison
+    "cam_b": (EYE_B, LOOK_B, 14.0),
     "front": ((0.9, -2.5, 2.3), (0.0, 0.0, 0.85), 18.0),
     "front_high": ((1.2, -1.9, 2.9), (0.0, 0.0, 0.8), 18.0),
     "end_px": ((2.4, -0.4, 2.4), (0.0, -0.05, 0.85), 18.0),
@@ -305,6 +312,10 @@ cfg = EnvCfg()
 cfg.sim.device = args.device  # --device (AppLauncher option): cuda:0 or cpu for the physics
 if args.no_video:
     cfg.scene.cam_a = cfg.scene.cam_b = cfg.scene.cam_wrist = None
+for item in filter(None, args.stills_extra.split(";")):
+    nm, vals = item.split("=")
+    v = [float(x) for x in vals.split(",")]
+    STILLS[nm] = (tuple(v[:3]), tuple(v[3:6]), v[6])
 if args.stills:
     if args.stills_cams:
         STILLS = {k: STILLS[k] for k in args.stills_cams.split(",")}
